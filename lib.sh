@@ -153,8 +153,9 @@ disk_get() {
         cat "$(local_path "$1")" 2>/dev/null
         return
     fi
-    local href
-    href="$(api -f -G --data-urlencode "path=$(api_path "$1")" "$DISK_API/resources/download" 2>/dev/null | json_field href)"
+    local json href
+    json="$(api -f -G --data-urlencode "path=$(api_path "$1")" "$DISK_API/resources/download" 2> /dev/null)" || return 1
+    href="$(json_field href <<< "$json")"
     [ -n "$href" ] || return 1
     curl -sSfL --retry 3 --max-time 600 "$href" 2>/dev/null
 }
@@ -169,11 +170,13 @@ disk_list() {
         done
         return
     fi
-    api -f -G --data-urlencode "path=$(api_path "$1")" --data-urlencode "limit=10000" \
-        --data-urlencode "fields=_embedded.items.name,_embedded.items.type" "$DISK_API/resources" \
-        | python3 -c 'import json,sys
+    # Нет папки (404) — пустой список и код 1, без разбора пустого ответа.
+    local json
+    json="$(api -f -G --data-urlencode "path=$(api_path "$1")" --data-urlencode "limit=10000" \
+        --data-urlencode "fields=_embedded.items.name,_embedded.items.type" "$DISK_API/resources" 2> /dev/null)" || return 1
+    python3 -c 'import json,sys
 for i in json.load(sys.stdin).get("_embedded", {}).get("items", []):
-    print(i["name"] + ("/" if i["type"] == "dir" else ""))'
+    print(i["name"] + ("/" if i["type"] == "dir" else ""))' <<< "$json"
 }
 
 # Удаляет файл или папку насовсем (не в Корзину: Корзина тоже занимает место).
@@ -197,9 +200,10 @@ disk_free_bytes() {
         printf '%s\n' "${REZERV_LOCAL_FREE:-$(($(df -Pk "$REZERV_LOCAL_DIR" | awk 'NR==2 {print $4}') * 1024))}"
         return
     fi
-    api -f "$DISK_API/?fields=total_space,used_space" \
-        | python3 -c 'import json,sys
-d=json.load(sys.stdin); print(d["total_space"] - d["used_space"])'
+    local json
+    json="$(api -f "$DISK_API/?fields=total_space,used_space" 2> /dev/null)" || return 1
+    python3 -c 'import json,sys
+d=json.load(sys.stdin); print(d["total_space"] - d["used_space"])' <<< "$json"
 }
 
 # ---------- Сколько копий хранить ----------
