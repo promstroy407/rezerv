@@ -2,6 +2,18 @@
 # папку «Резерв» на рабочем столе. Запускается планировщиком Windows при входе в систему
 # и раз в день; вручную — двойным щелчком по «Скачать резерв сейчас» на рабочем столе.
 # Журнал: %LOCALAPPDATA%\rezerv\zhurnal.txt
+# Сначала — свежая версия программы с GitHub (как на серверах): владельцу
+# не нужно ничего переустанавливать. Нет связи — работаем старой версией.
+$raw = 'https://raw.githubusercontent.com/promstroy407/rezerv/main/windows'
+foreach ($name in 'Rezerv.psm1', 'skachat-rezerv.ps1') {
+    try {
+        $temp = Join-Path $PSScriptRoot "$name.novyy"
+        Invoke-WebRequest -Uri "$raw/$name" -OutFile $temp -UseBasicParsing -TimeoutSec 60
+        if ((Get-Item $temp).Length -gt 0) { Move-Item -LiteralPath $temp -Destination (Join-Path $PSScriptRoot $name) -Force }
+    } catch {
+        Remove-Item -LiteralPath $temp -ErrorAction SilentlyContinue
+    }
+}
 Import-Module (Join-Path $PSScriptRoot 'Rezerv.psm1') -Force
 $paths = Get-RezervPaths
 New-Item -ItemType Directory -Force -Path $paths.AppDir | Out-Null
