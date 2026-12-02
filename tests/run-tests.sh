@@ -118,6 +118,15 @@ mkdir -p "$REZERV_LOCAL_DIR/Резерв/proba" && printf 'x' > "$REZERV_LOCAL_D
 check "disk_has_file видит файл" 'disk_has_file "/Резерв/proba/f.bin" && ! disk_has_file "/Резерв/proba/net.bin"'
 rm -rf "$REZERV_LOCAL_DIR/Резерв/proba"
 
+echo "Один пароль на все серверы"
+rm -f "$REZERV_LOCAL_DIR/Резерв/proverka-parolya.enc"
+check "первый сервер создаёт проверочный файл" 'parol_check && [ -s "$REZERV_LOCAL_DIR/Резерв/proverka-parolya.enc" ]'
+check "тот же пароль подходит" 'parol_check'
+cp "$REZERV_CONF" "$work/conf.bak"
+sed -i "s/^PAROL=.*/PAROL=другой пароль 456/" "$REZERV_CONF"
+check "другой пароль не подходит" '! parol_check'
+cp "$work/conf.bak" "$REZERV_CONF"
+
 echo "Пути для API Диска (папка приложения)"
 check "корень" '[ "$(api_path "/Резерв")" = "app:/" ] && [ "$(api_path "/Резерв/")" = "app:/" ]'
 check "вложенный путь с русскими буквами и пробелом" '[ "$(api_path "/Резерв/КАК РАЗВЕРНУТЬ.txt")" = "app:/КАК РАЗВЕРНУТЬ.txt" ]'

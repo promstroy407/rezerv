@@ -28,6 +28,10 @@ main() {
     fi
     mkdir -p "$REZERV_STATE"
     chmod 700 "$REZERV_STATE"
+    if ! parol_check; then
+        err "Пароль копий на этом сервере не совпадает с паролем других серверов. Запустите $REZERV_HOME/install.sh и введите тот же пароль."
+        exit 1
+    fi
 
     local failed=0 hook name
     while IFS= read -r hook; do
