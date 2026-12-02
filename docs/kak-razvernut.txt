@@ -1,0 +1,99 @@
+КАК РАЗВЕРНУТЬ ПРОЕКТЫ ИЗ РЕЗЕРВНОЙ КОПИИ
+=========================================
+
+Этот файл лежит в папке «Резерв» на Яндекс Диске владельца и на его
+компьютере. Он нужен, если пропали сервер или GitHub: всё, что нужно,
+чтобы поднять проекты заново, лежит рядом.
+
+Что где лежит
+-------------
+Резерв/
+  КАК РАЗВЕРНУТЬ.txt          — этот файл
+  kod/<проект>.bundle         — код проекта со всей историей и ветками
+                                (обновляется каждую ночь)
+  <проект>/ГГГГ-ММ-ДД/
+      db.sql.gz.enc           — база данных (PostgreSQL), зашифрована
+      env.enc                 — файл настроек .env (пароли, ключи), зашифрован
+  <проект>/files.tar.gz.enc   — загруженные файлы (фото, вложения), зашифрованы
+  <проект>/posledniy-uspeh.txt — когда была последняя удачная копия
+
+Хранятся: копии за последние 7 дней, по одной на неделю за 4 недели,
+по одной на месяц за полгода.
+
+Проекты: es12 — сайт es12.ru (папка на сервере /opt/es12);
+tender-radar — Тендер-Радар tender.es12.ru (/opt/tender-radar);
+vpn — свой VPN на Windows-сервере (ключи — отдельно, см. ниже).
+
+Пароль
+------
+Все .enc зашифрованы одним паролем (AES-256). Пароль знает владелец,
+он записан у него отдельно. Без пароля копии не открыть — это сделано
+специально: в .env лежат пароли от почты, ботов и сервисов.
+
+Нужны программы
+---------------
+Linux или Mac: git, openssl, tar, gzip — обычно уже есть.
+Windows: установите Git for Windows (git-scm.com) и работайте в «Git Bash» —
+в нём есть и git, и openssl.
+
+1. Достать код
+--------------
+    git clone Резерв/kod/electro-site.bundle electro-site
+    cd electro-site
+    git remote set-url origin https://github.com/<новый-владелец>/electro-site.git   (если нужен новый GitHub)
+
+Все ветки: git branch -a. Так же — для остальных .bundle.
+
+2. Расшифровать базу, настройки и файлы
+---------------------------------------
+Команда спросит пароль:
+
+    openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in db.sql.gz.enc -out db.sql.gz
+    openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in env.enc -out .env
+    openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in files.tar.gz.enc -out files.tar.gz
+
+3. Поднять сайт es12.ru на новом сервере (Ubuntu 24.04)
+-------------------------------------------------------
+Подробно — в самом проекте: docs/server.md и deploy/install.sh.
+Коротко:
+  1) Указать DNS домена es12.ru на IP нового сервера.
+  2) Скопировать код в /opt/es12 (шаг 1), положить туда расшифрованный .env.
+  3) От root: /opt/es12/deploy/install.sh — поставит Docker, соберёт и запустит сайт.
+  4) Залить базу. Установка уже создала пустые таблицы — сначала очистить их,
+     иначе копия не ляжет:
+       docker compose --env-file .env -f deploy/compose.yaml exec -T pgsql \
+         sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"'
+       gzip -dc db.sql.gz | docker compose --env-file .env -f deploy/compose.yaml exec -T pgsql \
+         sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"'
+  5) Вернуть фото:
+       docker compose --env-file .env -f deploy/compose.yaml exec -T app \
+         tar -C /var/www/html/storage/app -xzf - < files.tar.gz
+  6) Открыть сайт, проверить заявку и вход в админку /admin.
+
+4. Поднять Тендер-Радар (Ubuntu 24.04)
+--------------------------------------
+Подробно — docs/server.md и scripts/server/setup.sh в проекте.
+  1) Запись tender.es12.ru → IP нового сервера.
+  2) Код в /opt/tender-radar, туда же .env.
+  3) От root: scripts/server/setup.sh.
+  4) База (сначала очистить пустые таблицы, как для сайта):
+       docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"'
+       gzip -dc db.sql.gz | docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"'
+  5) Файлы (шаблон КП, сметы):
+       tar -C /opt/tender-radar/storage/app -xzf files.tar.gz
+  6) Секреты, вставленные в настройках приложения, зашифрованы APP_KEY из .env —
+     поэтому .env нужен именно из копии, а не новый.
+
+5. VPN
+------
+Код — kod/vpn.bundle, установка — README.md в нём (Windows-сервер, install.ps1).
+Ключи и пользователи — файл vpn-backup.json у владельца (флешка) и,
+если он его туда положил, Резерв/vpn/ (зашифрован тем же паролем).
+Восстановление ключей — README, раздел «Запасная копия ключей».
+
+6. Вернуть резервное копирование
+--------------------------------
+На каждом новом сервере от root:
+    git clone https://github.com/promstroy407/rezerv /opt/rezerv
+    /opt/rezerv/install.sh
+(или из Резерв/kod/rezerv.bundle, если GitHub недоступен)

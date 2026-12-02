@@ -1,0 +1,16 @@
+name: Проверки
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Статанализ (shellcheck)
+        run: shellcheck -x *.sh tests/*.sh
+      - name: Тесты
+        run: tests/run-tests.sh
