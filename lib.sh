@@ -22,6 +22,8 @@ DAV_ROOT="https://webdav.yandex.ru"
 # Сторож: тревога, если свободного места меньше (байт) или копия старше (часов).
 MIN_FREE_BYTES="${MIN_FREE_BYTES:-1073741824}"
 MAX_AGE_HOURS="${MAX_AGE_HOURS:-36}"
+# Файлы больше этого (байт) загружаются частями — см. disk_put.
+CHUNK_BYTES="${CHUNK_BYTES:-5242880}"
 
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
 err() { printf '%s ОШИБКА: %s\n' "$(date '+%F %T')" "$*" >&2; }
@@ -107,9 +109,25 @@ disk_mkdir() {
     done
 }
 
-# Загружает файл. Сначала под временным именем, потом переименовывает:
-# оборванная загрузка не затрёт прошлую хорошую копию.
-disk_put() {
+# Переименовывает файл или папку на Диске (с заменой).
+disk_move() {
+    local from="$1" to="$2" code
+    if [ -n "${REZERV_LOCAL_DIR:-}" ]; then
+        rm -rf "$(local_path "$to")"
+        mv "$(local_path "$from")" "$(local_path "$to")"
+        return
+    fi
+    code="$(dav -o /dev/null -w '%{http_code}' -X MOVE -H 'Overwrite: T' \
+        -H "Destination: $(urlencode "$to")" "$DAV_ROOT$(urlencode "$from")")" || code=000
+    case "$code" in
+        201 | 204) ;;
+        *) err "Яндекс Диск: не переименовался $from (код $code)"; return 1 ;;
+    esac
+}
+
+# Загружает один небольшой файл: под временным именем, потом переименовывает,
+# чтобы оборванная загрузка не затёрла прошлую хорошую копию.
+disk_put_one() {
     local file="$1" path="$2" code
     if [ -n "${REZERV_LOCAL_DIR:-}" ]; then
         cp "$file" "$(local_path "$path")"
@@ -121,12 +139,39 @@ disk_put() {
         507) err "На Яндекс Диске кончилось место: $path"; return 1 ;;
         *) err "Яндекс Диск: не загрузился $path (код $code)"; return 1 ;;
     esac
-    code="$(dav -o /dev/null -w '%{http_code}' -X MOVE -H 'Overwrite: T' \
-        -H "Destination: $(urlencode "$path")" "$DAV_ROOT$(urlencode "$path.zagruzka")")" || code=000
-    case "$code" in
-        201 | 204) ;;
-        *) err "Яндекс Диск: не переименовался $path (код $code)"; return 1 ;;
-    esac
+    disk_move "$path.zagruzka" "$path"
+}
+
+# Загружает файл. Большой (больше CHUNK_BYTES) — частями в папку <имя>.chasti/:
+# по WebDAV Яндекс принимает большой файл, но не отвечает «принято» часами
+# (проверено 02.12.2026 на 50 МБ), а части по 5 МБ проходят за секунды.
+# Собрать обратно: cat <имя>.chasti/* > <имя>  (Windows: copy /b <имя>.chasti\* <имя>).
+# Из старого вида (целиком или частями) в новый — без хвостов: лишнее удаляется.
+disk_put() {
+    local file="$1" path="$2" size tmp part rc=0
+    size="$(stat -c %s "$file")"
+    if [ "$size" -le "$CHUNK_BYTES" ]; then
+        disk_put_one "$file" "$path" || return 1
+        disk_delete "$path.chasti/" > /dev/null 2>&1 || true
+        return 0
+    fi
+    tmp="$(mktemp -d)"
+    split -b "$CHUNK_BYTES" -d -a 3 "$file" "$tmp/chast-"
+    disk_delete "$path.chasti.zagruzka/" > /dev/null 2>&1 || true
+    disk_mkdir "$path.chasti.zagruzka" || { rm -rf "$tmp"; return 1; }
+    for part in "$tmp"/chast-*; do
+        disk_put_one "$part" "$path.chasti.zagruzka/$(basename "$part")" || { rc=1; break; }
+    done
+    rm -rf "$tmp"
+    [ "$rc" = 0 ] || return 1
+    disk_move "$path.chasti.zagruzka/" "$path.chasti/" || return 1
+    disk_delete "$path" > /dev/null 2>&1 || true
+}
+
+# Есть ли на Диске файл (целиком или частями) с таким путём.
+disk_has_file() {
+    local dir="${1%/*}" name="${1##*/}"
+    disk_list "$dir" | grep -x -e "$name" -e "$name.chasti/" > /dev/null
 }
 
 # Скачивает файл в stdout. Нет файла — код возврата 1.

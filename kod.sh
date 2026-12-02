@@ -64,8 +64,16 @@ backup_code() {
         fi
         # Пустой репозиторий (без коммитов) — сохранять нечего.
         [ -n "$(git -C "$mirror" for-each-ref --count=1)" ] || continue
+        # Код не менялся и копия на Диске есть — заново не загружаем.
+        local refs="$REZERV_STATE/kod/$name.refs" sum
+        sum="$(git -C "$mirror" for-each-ref | sha256sum | cut -d' ' -f1)"
+        if [ -f "$refs" ] && [ "$(cat "$refs")" = "$sum" ] && disk_has_file "$KOD_FOLDER/$name.bundle"; then
+            count=$((count + 1))
+            continue
+        fi
         if git -C "$mirror" bundle create "$tmp/$name.bundle" --all 2> /dev/null \
             && disk_put "$tmp/$name.bundle" "$KOD_FOLDER/$name.bundle"; then
+            printf '%s\n' "$sum" > "$refs"
             count=$((count + 1))
         else
             err "$name: копия кода не загрузилась"

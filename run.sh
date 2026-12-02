@@ -117,7 +117,7 @@ send_files() {
     state="$REZERV_STATE/$name.files.sum"
     sum="$(tar -tvzf "$out/files.tar.gz" | sha256sum | cut -d' ' -f1)" || return 1
     if [ -f "$state" ] && [ "$(cat "$state")" = "$sum" ] \
-        && disk_list "$REZERV_FOLDER/$name" | grep -x 'files.tar.gz.enc' > /dev/null; then
+        && disk_has_file "$REZERV_FOLDER/$name/files.tar.gz.enc"; then
         return 0
     fi
     encrypt_file "$out/files.tar.gz" "$out/files.tar.gz.enc" \
