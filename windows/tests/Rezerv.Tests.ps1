@@ -68,3 +68,26 @@ Describe 'Test-NeedsDownload' {
         Test-NeedsDownload -Remote $bigger -LocalPath $path | Should -BeTrue
     }
 }
+
+Describe 'Get-RezervCredential' {
+    BeforeAll {
+        $env:LOCALAPPDATA = $TestDrive
+        $env:USERPROFILE = $TestDrive
+        $dir = Join-Path $TestDrive 'rezerv'
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        '{ "Login": "elektrostroymariyel" }' | Set-Content -Path (Join-Path $dir 'nastroyki.json')
+        # Так файл пароля пишет установка: Set-Content дописывает перевод строки.
+        'ZASHIFROVANO' | Set-Content -Path (Join-Path $dir 'disk.parol')
+        Mock ConvertTo-SecureString -ModuleName Rezerv {
+            $secure = New-Object System.Security.SecureString
+            'x'.ToCharArray() | ForEach-Object { $secure.AppendChar($_) }
+            return $secure
+        }
+    }
+
+    It 'читает пароль без перевода строки в конце файла' {
+        $credential = Get-RezervCredential
+        $credential.UserName | Should -Be 'elektrostroymariyel'
+        Should -Invoke ConvertTo-SecureString -ModuleName Rezerv -Times 1 -Exactly -ParameterFilter { $String -eq 'ZASHIFROVANO' }
+    }
+}
