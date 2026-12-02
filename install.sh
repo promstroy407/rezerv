@@ -53,30 +53,23 @@ chmod 600 "$REZERV_CONF"
 
 echo
 echo "==> Яндекс Диск"
-if [ -z "$(conf_value DISK_LOGIN)" ] && [ -n "$(env_from "$site_env" YANDEX_DISK_APP_PASSWORD)" ] \
-    && yes_no "Взять доступ к Диску из настроек сайта es12.ru?"; then
-    conf_set DISK_LOGIN "$(env_from "$site_env" YANDEX_DISK_LOGIN)"
-    conf_set DISK_APP_PASSWORD "$(env_from "$site_env" YANDEX_DISK_APP_PASSWORD)"
-fi
-if [ -z "$(conf_value DISK_LOGIN)" ] || ! yes_no "Доступ к Диску ($(conf_value DISK_LOGIN)) оставить как есть?"; then
-    echo "Нужен пароль приложения Яндекса с доступом «Файлы (WebDAV)»:"
-    echo "id.yandex.ru → Безопасность → Пароли приложений → Файлы."
-    login="$(ask "Логин Яндекса" "$(conf_value DISK_LOGIN)")"
-    [[ "$login" =~ ^[A-Za-z0-9._@-]{1,100}$ ]] || { echo "Логин — латиница, цифры, точка, дефис" >&2; exit 1; }
-    read -rsp "Пароль приложения для Диска (ввод не виден): " password
+# Раньше копии шли по WebDAV с паролем приложения — он больше не нужен.
+sed -i '/^DISK_LOGIN=/d; /^DISK_APP_PASSWORD=/d' "$REZERV_CONF"
+if [ -z "$(conf_value DISK_TOKEN)" ] || ! yes_no "Ключ Диска уже задан. Оставить?"; then
+    echo "Нужен ключ API Яндекс Диска приложения «Резерв» (доступ только к своей папке)."
+    echo "Как получить — README репозитория rezerv, раздел «Ключ Яндекс Диска»."
+    read -rsp "Ключ Диска (ввод не виден): " token
     echo
-    [[ "$password" =~ ^[A-Za-z0-9]{8,64}$ ]] || { echo "Пароль приложения — латинские буквы и цифры, без пробелов" >&2; exit 1; }
-    conf_set DISK_LOGIN "$login"
-    conf_set DISK_APP_PASSWORD "$password"
+    [[ "$token" =~ ^[A-Za-z0-9_.-]{20,300}$ ]] || { echo "Ключ — латиница, цифры, «_», «-», «.», без пробелов" >&2; exit 1; }
+    conf_set DISK_TOKEN "$token"
 fi
 echo "Проверяю доступ к Диску…"
-code="$(dav -o /dev/null -w '%{http_code}' --max-time 60 --retry 0 -X PROPFIND -H 'Depth: 0' "$DAV_ROOT/")" || code=000
+code="$(api -o /dev/null -w '%{http_code}' --max-time 60 --retry 0 "$DISK_API/")" || code=000
 case "$code" in
-    207) echo "Диск доступен. Свободно: $(($(disk_free_bytes) / 1048576)) МБ." ;;
-    401) echo "Яндекс не принял логин или пароль приложения. Запустите установку ещё раз." >&2; exit 1 ;;
+    200) echo "Диск доступен. Свободно: $(($(disk_free_bytes) / 1048576)) МБ. Копии — в папке «Приложения/Резерв»." ;;
+    401 | 403) echo "Яндекс не принял ключ. Получите новый и запустите установку ещё раз." >&2; exit 1 ;;
     *) echo "Диск не ответил (код $code). Попробуйте позже." >&2; exit 1 ;;
 esac
-disk_mkdir "$REZERV_FOLDER"
 
 echo
 echo "==> Пароль шифрования (один на все проекты)"

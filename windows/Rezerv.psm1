@@ -6,7 +6,8 @@
 Set-StrictMode -Version 3.0
 
 $script:DavRoot = 'https://webdav.yandex.ru'
-$script:RemoteFolder = '/Резерв'
+# Папка приложения «Резерв» на Диске: туда кладут копии серверы (через API Диска).
+$script:RemoteFolder = '/Приложения/Резерв'
 
 function Get-RezervPaths {
     [CmdletBinding()]
@@ -229,5 +230,12 @@ function Get-RezervCredential {
     return New-Object pscredential($config.Login, $secure)
 }
 
-Export-ModuleMember -Function Get-RezervPaths, Write-RezervLog, ConvertTo-DavUrl, ConvertFrom-DavXml,
+function Get-RezervRemoteFolder {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    return $script:RemoteFolder
+}
+
+Export-ModuleMember -Function Get-RezervRemoteFolder, Get-RezervPaths, Write-RezervLog, ConvertTo-DavUrl, ConvertFrom-DavXml,
     Test-NeedsDownload, Get-DavListing, Sync-RezervFolder, Send-RezervMark, Get-RezervCredential

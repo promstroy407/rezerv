@@ -3,7 +3,7 @@
 #
 # Настройки — /etc/rezerv/rezerv.env (права 600, только root). Значения
 # читаются построчно, файл не исполняется. Ключи:
-#   DISK_LOGIN, DISK_APP_PASSWORD — Яндекс Диск (пароль приложения, WebDAV);
+#   DISK_TOKEN — ключ API Яндекс Диска (приложение «Резерв», только своя папка);
 #   PAROL — пароль шифрования копий, один на все проекты;
 #   KOD=1 — этот сервер сохраняет код всех репозиториев GitHub;
 #   GITHUB_OWNER, GITHUB_TOKEN — чей код и ключ «только чтение» для закрытых;
@@ -16,14 +16,12 @@ REZERV_HOME="${REZERV_HOME:-/opt/rezerv}"
 REZERV_CONF="${REZERV_CONF:-/etc/rezerv/rezerv.env}"
 REZERV_STATE="${REZERV_STATE:-/var/lib/rezerv}"
 REZERV_OPT="${REZERV_OPT:-/opt}"
-# Папка на Диске, куда складывается всё.
+# Корень копий в путях программы. На Диске это папка приложения
+# «Приложения/Резерв» (см. api_path).
 REZERV_FOLDER="${REZERV_FOLDER:-/Резерв}"
-DAV_ROOT="https://webdav.yandex.ru"
 # Сторож: тревога, если свободного места меньше (байт) или копия старше (часов).
 MIN_FREE_BYTES="${MIN_FREE_BYTES:-1073741824}"
 MAX_AGE_HOURS="${MAX_AGE_HOURS:-36}"
-# Файлы больше этого (байт) загружаются частями — см. disk_put.
-CHUNK_BYTES="${CHUNK_BYTES:-5242880}"
 
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
 err() { printf '%s ОШИБКА: %s\n' "$(date '+%F %T')" "$*" >&2; }
@@ -59,119 +57,94 @@ decrypt_file() {
         -pass env:REZERV_PAROL -in "$1" -out "$2"
 }
 
-# ---------- Яндекс Диск (WebDAV) ----------
+# ---------- Яндекс Диск (REST API) ----------
+# Почему API, а не WebDAV: по WebDAV Яндекс режет загрузку (проверено
+# 02.12.2026: 200 КБ — 15 секунд, архив 50 МБ не принимался больше часа).
+# Ключ (OAuth-токен) выдан приложению «Резерв» с доступом только к своей
+# папке: на Диске это «Приложения/Резерв». Остальной Диск ключ не видит.
+# Пути в программе — от REZERV_FOLDER («/Резерв/es12/…»), в API — «app:/es12/…».
 
-# Кодирует путь для адреса: всё, кроме латиницы, цифр и ._~/-, — в %XX.
-urlencode() {
-    local LC_ALL=C s="$1" out='' c i
-    for ((i = 0; i < ${#s}; i++)); do
-        c="${s:i:1}"
-        case "$c" in
-            [a-zA-Z0-9._~/-]) out+="$c" ;;
-            *) printf -v c '%%%02X' "'$c"; out+="$c" ;;
-        esac
-    done
-    printf '%s' "$out"
-}
-
-urldecode() {
-    local s="${1//+/ }"
-    printf '%b' "${s//%/\\x}"
-}
-
-# Запрос к Диску. Логин и пароль — через --config из дескриптора, чтобы
-# не светились в списке процессов. Диск иногда рвёт соединение — повторяем.
-dav() {
-    curl -sS --retry 5 --retry-all-errors --retry-delay 15 --max-time 3600 \
-        --config <(printf 'user = "%s:%s"\n' "$(conf_value DISK_LOGIN)" "$(conf_value DISK_APP_PASSWORD)") "$@"
-}
+DISK_API="https://cloud-api.yandex.net/v1/disk"
 
 local_path() { printf '%s%s' "$REZERV_LOCAL_DIR" "$1"; }
 
-# Создаёт папку со всеми родителями. 201 — создана, 405 — уже есть.
+# «/Резерв/es12/x» → «app:/es12/x».
+api_path() {
+    local rest="${1#"$REZERV_FOLDER"}"
+    rest="${rest%/}"
+    printf 'app:%s' "${rest:-/}"
+}
+
+# Запрос к API. Ключ — через --config из дескриптора, чтобы не светился
+# в списке процессов. Обрывы связи — повтор.
+api() {
+    curl -sS --retry 5 --retry-all-errors --retry-delay 10 --max-time 3600 \
+        --config <(printf 'header = "Authorization: OAuth %s"\n' "$(conf_value DISK_TOKEN)") "$@"
+}
+
+# Значение поля из JSON на входе (python3 есть на всех серверах).
+json_field() {
+    python3 -c 'import json,sys
+d=json.load(sys.stdin)
+for k in sys.argv[1].split("."): d=d.get(k, "") if isinstance(d, dict) else ""
+print(d)' "$1"
+}
+
+# Понятное сообщение по коду ответа API.
+api_error() {
+    case "$2" in
+        401 | 403) err "Яндекс Диск не принял ключ (код $2) — ключ отозван или истёк: $1" ;;
+        507) err "На Яндекс Диске кончилось место: $1" ;;
+        *) err "Яндекс Диск: не получилось — $1 (код $2)" ;;
+    esac
+}
+
+# Создаёт папку со всеми родителями. 201 — создана, 409 — уже есть.
 disk_mkdir() {
     if [ -n "${REZERV_LOCAL_DIR:-}" ]; then
         mkdir -p "$(local_path "$1")"
         return
     fi
-    local path="" part code
-    IFS='/' read -ra parts <<< "$1"
+    local rest="${1#"$REZERV_FOLDER"}" path="" part code
+    IFS='/' read -ra parts <<< "$rest"
     for part in "${parts[@]}"; do
         [ -n "$part" ] || continue
         path+="/$part"
-        code="$(dav -o /dev/null -w '%{http_code}' -X MKCOL "$DAV_ROOT$(urlencode "$path")/")" || code=000
+        code="$(api -o /dev/null -w '%{http_code}' -X PUT -G --data-urlencode "path=app:$path" "$DISK_API/resources")" || code=000
         case "$code" in
-            201 | 405) ;;
-            401) err "Яндекс Диск не принял логин или пароль приложения"; return 1 ;;
-            507) err "На Яндекс Диске кончилось место"; return 1 ;;
-            *) err "Яндекс Диск: не удалось создать папку $path (код $code)"; return 1 ;;
+            201 | 409) ;;
+            *) api_error "создать папку $REZERV_FOLDER$path" "$code"; return 1 ;;
         esac
     done
 }
 
-# Переименовывает файл или папку на Диске (с заменой).
-disk_move() {
-    local from="$1" to="$2" code
-    if [ -n "${REZERV_LOCAL_DIR:-}" ]; then
-        rm -rf "$(local_path "$to")"
-        mv "$(local_path "$from")" "$(local_path "$to")"
-        return
-    fi
-    code="$(dav -o /dev/null -w '%{http_code}' -X MOVE -H 'Overwrite: T' \
-        -H "Destination: $(urlencode "$to")" "$DAV_ROOT$(urlencode "$from")")" || code=000
-    case "$code" in
-        201 | 204) ;;
-        *) err "Яндекс Диск: не переименовался $from (код $code)"; return 1 ;;
-    esac
-}
-
-# Загружает один небольшой файл: под временным именем, потом переименовывает,
-# чтобы оборванная загрузка не затёрла прошлую хорошую копию.
-disk_put_one() {
-    local file="$1" path="$2" code
+# Загружает файл с заменой. Яндекс показывает файл только после полной
+# загрузки, поэтому оборванная загрузка не портит прошлую копию.
+disk_put() {
+    local file="$1" path="$2" resp href code
     if [ -n "${REZERV_LOCAL_DIR:-}" ]; then
         cp "$file" "$(local_path "$path")"
         return
     fi
-    code="$(dav -o /dev/null -w '%{http_code}' -T "$file" "$DAV_ROOT$(urlencode "$path.zagruzka")")" || code=000
+    resp="$(api -w '\n%{http_code}' -G --data-urlencode "path=$(api_path "$path")" \
+        --data-urlencode "overwrite=true" "$DISK_API/resources/upload")" || resp=$'\n000'
+    code="${resp##*$'\n'}"
+    [ "$code" = 200 ] || { api_error "получить адрес загрузки $path" "$code"; return 1; }
+    href="$(json_field href <<< "${resp%$'\n'*}")"
+    [ -n "$href" ] || { err "Яндекс Диск не дал адрес загрузки: $path"; return 1; }
+    # Сам адрес загрузки ключа не требует — ключ туда не отправляем.
+    code="$(curl -sS --retry 5 --retry-all-errors --retry-delay 10 --max-time 3600 \
+        -o /dev/null -w '%{http_code}' -T "$file" "$href")" || code=000
     case "$code" in
-        200 | 201 | 204) ;;
-        507) err "На Яндекс Диске кончилось место: $path"; return 1 ;;
-        *) err "Яндекс Диск: не загрузился $path (код $code)"; return 1 ;;
+        201 | 202) ;;
+        *) api_error "загрузить $path" "$code"; return 1 ;;
     esac
-    disk_move "$path.zagruzka" "$path"
 }
 
-# Загружает файл. Большой (больше CHUNK_BYTES) — частями в папку <имя>.chasti/:
-# по WebDAV Яндекс принимает большой файл, но не отвечает «принято» часами
-# (проверено 02.12.2026 на 50 МБ), а части по 5 МБ проходят за секунды.
-# Собрать обратно: cat <имя>.chasti/* > <имя>  (Windows: copy /b <имя>.chasti\* <имя>).
-# Из старого вида (целиком или частями) в новый — без хвостов: лишнее удаляется.
-disk_put() {
-    local file="$1" path="$2" size tmp part rc=0
-    size="$(stat -c %s "$file")"
-    if [ "$size" -le "$CHUNK_BYTES" ]; then
-        disk_put_one "$file" "$path" || return 1
-        disk_delete "$path.chasti/" > /dev/null 2>&1 || true
-        return 0
-    fi
-    tmp="$(mktemp -d)"
-    split -b "$CHUNK_BYTES" -d -a 3 "$file" "$tmp/chast-"
-    disk_delete "$path.chasti.zagruzka/" > /dev/null 2>&1 || true
-    disk_mkdir "$path.chasti.zagruzka" || { rm -rf "$tmp"; return 1; }
-    for part in "$tmp"/chast-*; do
-        disk_put_one "$part" "$path.chasti.zagruzka/$(basename "$part")" || { rc=1; break; }
-    done
-    rm -rf "$tmp"
-    [ "$rc" = 0 ] || return 1
-    disk_move "$path.chasti.zagruzka/" "$path.chasti/" || return 1
-    disk_delete "$path" > /dev/null 2>&1 || true
-}
-
-# Есть ли на Диске файл (целиком или частями) с таким путём.
+# Есть ли файл на Диске.
 disk_has_file() {
     local dir="${1%/*}" name="${1##*/}"
-    disk_list "$dir" | grep -x -e "$name" -e "$name.chasti/" > /dev/null
+    disk_list "$dir" | grep -x -e "$name" > /dev/null
 }
 
 # Скачивает файл в stdout. Нет файла — код возврата 1.
@@ -180,7 +153,10 @@ disk_get() {
         cat "$(local_path "$1")" 2>/dev/null
         return
     fi
-    dav -f "$DAV_ROOT$(urlencode "$1")" 2>/dev/null
+    local href
+    href="$(api -f -G --data-urlencode "path=$(api_path "$1")" "$DISK_API/resources/download" 2>/dev/null | json_field href)"
+    [ -n "$href" ] || return 1
+    curl -sSfL --retry 3 --max-time 600 "$href" 2>/dev/null
 }
 
 # Имена содержимого папки, по одному в строке. Папки — с «/» на конце.
@@ -193,28 +169,25 @@ disk_list() {
         done
         return
     fi
-    local self xml href name
-    self="$(urlencode "${1%/}")/"
-    xml="$(dav -f -X PROPFIND -H 'Depth: 1' "$DAV_ROOT$self")" || return 1
-    # Яндекс отвечает <d:href>/путь/</d:href>; префикс пространства имён любой.
-    while read -r href; do
-        [ "$href" = "$self" ] && continue
-        name="$(urldecode "$href")"
-        name="${name#"$(urldecode "$self")"}"
-        [ -n "$name" ] && printf '%s\n' "$name"
-    done < <(grep -oE '<([A-Za-z0-9]+:)?href>[^<]*</([A-Za-z0-9]+:)?href>' <<< "$xml" | sed -E 's/<[^>]*>//g')
+    api -f -G --data-urlencode "path=$(api_path "$1")" --data-urlencode "limit=10000" \
+        --data-urlencode "fields=_embedded.items.name,_embedded.items.type" "$DISK_API/resources" \
+        | python3 -c 'import json,sys
+for i in json.load(sys.stdin).get("_embedded", {}).get("items", []):
+    print(i["name"] + ("/" if i["type"] == "dir" else ""))'
 }
 
+# Удаляет файл или папку насовсем (не в Корзину: Корзина тоже занимает место).
 disk_delete() {
     if [ -n "${REZERV_LOCAL_DIR:-}" ]; then
         rm -rf "$(local_path "$1")"
         return
     fi
     local code
-    code="$(dav -o /dev/null -w '%{http_code}' -X DELETE "$DAV_ROOT$(urlencode "$1")")" || code=000
+    code="$(api -o /dev/null -w '%{http_code}' -X DELETE -G --data-urlencode "path=$(api_path "$1")" \
+        --data-urlencode "permanently=true" "$DISK_API/resources")" || code=000
     case "$code" in
-        200 | 202 | 204 | 404) ;;
-        *) err "Яндекс Диск: не удалилось $1 (код $code)"; return 1 ;;
+        202 | 204 | 404) ;;
+        *) api_error "удалить $1" "$code"; return 1 ;;
     esac
 }
 
@@ -224,9 +197,9 @@ disk_free_bytes() {
         printf '%s\n' "${REZERV_LOCAL_FREE:-$(($(df -Pk "$REZERV_LOCAL_DIR" | awk 'NR==2 {print $4}') * 1024))}"
         return
     fi
-    dav -f -X PROPFIND -H 'Depth: 0' -H 'Content-Type: application/xml' \
-        --data '<?xml version="1.0"?><propfind xmlns="DAV:"><prop><quota-available-bytes/></prop></propfind>' \
-        "$DAV_ROOT/" | grep -oE 'quota-available-bytes>[0-9]+' | grep -oE '[0-9]+$'
+    api -f "$DISK_API/?fields=total_space,used_space" \
+        | python3 -c 'import json,sys
+d=json.load(sys.stdin); print(d["total_space"] - d["used_space"])'
 }
 
 # ---------- Сколько копий хранить ----------

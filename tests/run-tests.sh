@@ -32,7 +32,7 @@ ok() { passed=$((passed + 1)); printf '  ok  %s\n' "$1"; }
 fail() { failed=$((failed + 1)); printf '  ПРОВАЛ  %s\n' "$1"; }
 check() { if eval "$2"; then ok "$1"; else fail "$1"; fi; }
 
-printf 'DISK_LOGIN=test\nPAROL=очень-длинный пароль 123\n' > "$REZERV_CONF"
+printf 'DISK_TOKEN=test\nPAROL=очень-длинный пароль 123\n' > "$REZERV_CONF"
 
 # Выдуманный проект: база, .env и файлы.
 mkdir -p "$REZERV_OPT/sayt/deploy" "$REZERV_OPT/sayt/vendor/x" "$REZERV_OPT/bez-kopii"
@@ -113,26 +113,15 @@ check "компьютер не забирал копии 8 дней — трев
 rm -rf "$REZERV_LOCAL_DIR/Резерв/kompyuter"
 check "мало места — тревога" '! REZERV_LOCAL_FREE=1000 check_all > /dev/null 2>&1 && grep -q "мало места" "$work/pismo.txt"'
 
-echo "Большие файлы — частями"
-head -c 2500 /dev/urandom > "$work/big.bin"
-mkdir -p "$REZERV_LOCAL_DIR/Резерв/proba"
-printf 'старый целиком' > "$REZERV_LOCAL_DIR/Резерв/proba/big.bin"
-CHUNK_BYTES=1000 disk_put "$work/big.bin" "/Резерв/proba/big.bin"
-p="$REZERV_LOCAL_DIR/Резерв/proba"
-check "большой файл разрезан на 3 части" '[ "$(ls "$p/big.bin.chasti" | wc -l)" = 3 ]'
-check "части склеиваются в тот же файл" 'cat "$p"/big.bin.chasti/* | cmp -s - "$work/big.bin"'
-check "старая целая копия убрана" '[ ! -e "$p/big.bin" ]'
-check "временной папки не осталось" '[ ! -e "$p/big.bin.chasti.zagruzka" ]'
-check "disk_has_file видит файл из частей" 'disk_has_file "/Резерв/proba/big.bin"'
-head -c 500 /dev/urandom > "$work/small.bin"
-CHUNK_BYTES=1000 disk_put "$work/small.bin" "/Резерв/proba/big.bin"
-check "маленький — целиком, старые части убраны" 'cmp -s "$p/big.bin" "$work/small.bin" && [ ! -e "$p/big.bin.chasti" ]'
-check "disk_has_file видит целый файл" 'disk_has_file "/Резерв/proba/big.bin" && ! disk_has_file "/Резерв/proba/net.bin"'
-rm -rf "$p"
+echo "Есть ли файл на Диске"
+mkdir -p "$REZERV_LOCAL_DIR/Резерв/proba" && printf 'x' > "$REZERV_LOCAL_DIR/Резерв/proba/f.bin"
+check "disk_has_file видит файл" 'disk_has_file "/Резерв/proba/f.bin" && ! disk_has_file "/Резерв/proba/net.bin"'
+rm -rf "$REZERV_LOCAL_DIR/Резерв/proba"
 
-echo "Пути с русскими буквами и пробелами"
-check "urlencode" '[ "$(urlencode "/Резерв/КАК РАЗВЕРНУТЬ.txt")" = "/%D0%A0%D0%B5%D0%B7%D0%B5%D1%80%D0%B2/%D0%9A%D0%90%D0%9A%20%D0%A0%D0%90%D0%97%D0%92%D0%95%D0%A0%D0%9D%D0%A3%D0%A2%D0%AC.txt" ]'
-check "urldecode обратно" '[ "$(urldecode "$(urlencode "/Резерв/КАК РАЗВЕРНУТЬ.txt")")" = "/Резерв/КАК РАЗВЕРНУТЬ.txt" ]'
+echo "Пути для API Диска (папка приложения)"
+check "корень" '[ "$(api_path "/Резерв")" = "app:/" ] && [ "$(api_path "/Резерв/")" = "app:/" ]'
+check "вложенный путь с русскими буквами и пробелом" '[ "$(api_path "/Резерв/КАК РАЗВЕРНУТЬ.txt")" = "app:/КАК РАЗВЕРНУТЬ.txt" ]'
+check "папка проекта" '[ "$(api_path "/Резерв/es12/2026-12-02/")" = "app:/es12/2026-12-02" ]'
 
 echo
 echo "Прошло: $passed, провалено: $failed"
