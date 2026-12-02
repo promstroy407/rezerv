@@ -66,6 +66,14 @@ printf 'старое' > "$d/files.tar.gz.enc"
 backup_project sayt "$REZERV_OPT/sayt/deploy/rezerv-dump.sh" > /dev/null 2>&1 || echo "  (копия вернула ошибку)"
 check "архив файлов не перезаписан" '[ "$(cat "$d/files.tar.gz.enc")" = старое ]'
 
+echo "Проект перестал отдавать файлы"
+cp "$REZERV_OPT/sayt/deploy/rezerv-dump.sh" "$work/hook.bak"
+sed -i '/foto\|files.tar.gz/d' "$REZERV_OPT/sayt/deploy/rezerv-dump.sh"
+backup_project sayt "$REZERV_OPT/sayt/deploy/rezerv-dump.sh" > /dev/null 2>&1
+check "старый архив файлов удалён с Диска" '[ ! -e "$d/files.tar.gz.enc" ]'
+check "база по-прежнему копируется" '[ -s "$d/$day/db.sql.gz.enc" ]'
+cp "$work/hook.bak" "$REZERV_OPT/sayt/deploy/rezerv-dump.sh"
+
 echo "Сломанный проект"
 printf 'exit 3\n' > "$REZERV_OPT/bez-kopii/rezerv-dump.sh"
 check "ошибка проекта — ошибка копии" '! backup_project bez-kopii "$REZERV_OPT/bez-kopii/rezerv-dump.sh" 2>/dev/null'

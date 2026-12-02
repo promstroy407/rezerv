@@ -103,6 +103,14 @@ backup_project() {
 
     if [ -s "$out/files.tar.gz" ]; then
         send_files "$name" "$out" || rc=1
+    elif disk_has_file "$base/files.tar.gz.enc"; then
+        # Проект перестал отдавать файлы — старый архив только занимал бы место.
+        if disk_delete "$base/files.tar.gz.enc"; then
+            rm -f "$REZERV_STATE/$name.files.sum"
+            log "$name: файлов в копии больше нет — старый архив удалён с Диска"
+        else
+            rc=1
+        fi
     fi
 
     rotate "$base" "$day" || rc=1
