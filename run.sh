@@ -22,8 +22,10 @@ main() {
         exec "$REZERV_HOME/run.sh" --obnovleno
     fi
 
-    [ -n "$(conf_value DISK_LOGIN)" ] && [ -n "$(conf_value PAROL)" ] \
-        || { err "Резерв не настроен: запустите $REZERV_HOME/install.sh"; exit 1; }
+    if [ -z "$(conf_value DISK_LOGIN)" ] || [ -z "$(conf_value PAROL)" ]; then
+        err "Резерв не настроен: запустите $REZERV_HOME/install.sh"
+        exit 1
+    fi
     mkdir -p "$REZERV_STATE"
     chmod 700 "$REZERV_STATE"
 

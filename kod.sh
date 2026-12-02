@@ -37,6 +37,8 @@ for r in json.load(sys.stdin):
 }
 
 # git с ключом: помощник отдаёт пароль из переменной окружения.
+# Одинарные кавычки нарочно: $REZERV_GH_TOKEN раскрывает оболочка git при вызове помощника.
+# shellcheck disable=SC2016
 git_auth() {
     GIT_TERMINAL_PROMPT=0 REZERV_GH_TOKEN="$(conf_value GITHUB_TOKEN)" git \
         -c credential.helper= \
