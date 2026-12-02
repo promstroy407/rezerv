@@ -2,6 +2,9 @@
 # Тесты резерва. Вместо Яндекс Диска — обычная папка (REZERV_LOCAL_DIR),
 # вместо /opt — временная папка с выдуманными проектами.
 # Запуск: tests/run-tests.sh
+# Проверки — строки для eval внутри check(): переменные в одинарных кавычках
+# раскрываются там, в момент проверки. Поэтому SC2016 здесь не ошибка.
+# shellcheck disable=SC2016
 set -uo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -16,11 +19,11 @@ export REZERV_LOCAL_DIR="$work/disk"
 export REZERV_LOCAL_FREE=$((50 * 1073741824))
 mkdir -p "$REZERV_STATE" "$REZERV_OPT" "$REZERV_LOCAL_DIR"
 
-# shellcheck source=../lib.sh
+# shellcheck source=lib.sh
 source "$root/lib.sh"
-# shellcheck source=../run.sh
+# shellcheck source=run.sh
 source "$root/run.sh"
-# shellcheck source=../check.sh
+# shellcheck source=check.sh
 source "$root/check.sh"
 
 passed=0
@@ -76,6 +79,7 @@ check "не загружает, если места не хватит" '! REZERV
 echo "Сколько копий хранить"
 dates="$(for i in $(seq 0 400); do date -ud "2026-12-02 -$i days" +%F; done)"
 deleted="$(rotation_to_delete 2026-12-02 <<< "$dates")"
+# shellcheck disable=SC2034 # читается в проверках ниже через eval
 kept="$(comm -23 <(sort <<< "$dates") <(sort <<< "$deleted"))"
 check "последние 7 дней — все" '[ "$(grep -c "" <<< "$(grep -E "2026-(11-2[6-9]|11-30|12-0[12])" <<< "$kept")")" = 7 ]'
 check "всего хранится не больше 17 копий" '[ "$(grep -c . <<< "$kept")" -le 17 ]'
