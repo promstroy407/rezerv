@@ -104,6 +104,13 @@ mkdir -p "$REZERV_LOCAL_DIR/Резерв/pustoy"
 check_all > /dev/null 2>&1
 check "проект без копий — в письме" 'grep -q "pustoy: нет ни одной удачной копии" "$work/pismo.txt"'
 rm -rf "$REZERV_LOCAL_DIR/Резерв/staryy" "$REZERV_LOCAL_DIR/Резерв/pustoy"
+mkdir -p "$REZERV_LOCAL_DIR/Резерв/kompyuter"
+date -Iseconds -d "-3 days" > "$REZERV_LOCAL_DIR/Резерв/kompyuter/posledniy-uspeh.txt"
+printf '168\n' > "$REZERV_LOCAL_DIR/Резерв/kompyuter/max-chasov.txt"
+check "компьютер, выключенный 3 дня, — не тревога (ему 7 дней)" 'check_all > /dev/null 2>&1'
+date -Iseconds -d "-8 days" > "$REZERV_LOCAL_DIR/Резерв/kompyuter/posledniy-uspeh.txt"
+check "компьютер не забирал копии 8 дней — тревога" '! check_all > /dev/null 2>&1 && grep -q "kompyuter: последняя удачная копия" "$work/pismo.txt"'
+rm -rf "$REZERV_LOCAL_DIR/Резерв/kompyuter"
 check "мало места — тревога" '! REZERV_LOCAL_FREE=1000 check_all > /dev/null 2>&1 && grep -q "мало места" "$work/pismo.txt"'
 
 echo "Пути с русскими буквами и пробелами"

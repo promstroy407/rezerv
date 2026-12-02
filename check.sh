@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Сторож (подключается из run.sh на сервере с ALERT_CMD). Проверяет:
 #   - у каждой папки в Резерв/ (кроме файлов) свежая отметка posledniy-uspeh.txt —
-#     значит, сервер этого проекта жив и делает копии;
+#     значит, сервер этого проекта жив и делает копии (папке kompyuter —
+#     компьютеру владельца — положено 7 дней, это записано в max-chasov.txt);
 #   - на Диске достаточно свободного места.
 # Беда — письмо сразу. Всё в порядке — по понедельникам короткий отчёт,
 # чтобы было видно, что сам сторож работает.
 
 check_all() {
-    local now free entry name stamp age problems=() report=()
+    local now free entry name stamp age limit problems=() report=()
     now="$(date +%s)"
 
     free="$(disk_free_bytes)"
@@ -28,7 +29,11 @@ check_all() {
             problems+=("$name: нет ни одной удачной копии.")
             continue
         fi
-        if [ "$age" -ge "$MAX_AGE_HOURS" ]; then
+        # Папка может сама сказать, сколько ждать: компьютер владельца бывает
+        # выключен по несколько дней, ему положено 168 часов (max-chasov.txt).
+        limit="$(disk_get "$REZERV_FOLDER/$name/max-chasov.txt" | head -n 1 | tr -dc '0-9')"
+        limit="${limit:-$MAX_AGE_HOURS}"
+        if [ "$age" -ge "$limit" ]; then
             problems+=("$name: последняя удачная копия $(date -d "$stamp" '+%d.%m.%Y %H:%M') — $age ч назад. Проверьте сервер: journalctl -u rezerv -n 100")
         else
             report+=("$name: копия $(date -d "$stamp" '+%d.%m.%Y %H:%M').")
