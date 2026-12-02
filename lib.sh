@@ -206,6 +206,31 @@ disk_free_bytes() {
 d=json.load(sys.stdin); print(d["total_space"] - d["used_space"])' <<< "$json"
 }
 
+# ---------- Один пароль на все серверы ----------
+# На Диске лежит проверочный файл, зашифрованный паролем копий. Сервер с другим
+# паролем (опечатка при установке) его не откроет — и копию не делает, чтобы
+# копии разных проектов не оказались под разными паролями.
+PAROL_FILE="$REZERV_FOLDER/proverka-parolya.enc"
+PAROL_TEXT="rezerv: parol verniy"
+
+# 0 — пароль совпал или файла ещё не было (тогда он создаётся); 1 — не совпал.
+parol_check() {
+    local tmp rc=0
+    tmp="$(mktemp -d)"
+    if disk_get "$PAROL_FILE" > "$tmp/p.enc" && [ -s "$tmp/p.enc" ]; then
+        if ! decrypt_file "$tmp/p.enc" "$tmp/p" 2> /dev/null || [ "$(cat "$tmp/p")" != "$PAROL_TEXT" ]; then
+            rc=1
+        fi
+    else
+        printf '%s' "$PAROL_TEXT" > "$tmp/p"
+        if encrypt_file "$tmp/p" "$tmp/p.enc"; then
+            disk_put "$tmp/p.enc" "$PAROL_FILE" || true
+        fi
+    fi
+    rm -rf "$tmp"
+    return "$rc"
+}
+
 # ---------- Сколько копий хранить ----------
 # Получает даты ГГГГ-ММ-ДД на входе, печатает те, что пора удалить.
 # Храним: все за последние 7 дней; самую раннюю копию каждой недели — 4 недели;
