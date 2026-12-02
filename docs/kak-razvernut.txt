@@ -17,6 +17,13 @@
   <проект>/files.tar.gz.enc   — загруженные файлы (фото, вложения), зашифрованы
   <проект>/posledniy-uspeh.txt — когда была последняя удачная копия
 
+БОЛЬШИЕ ФАЙЛЫ ЛЕЖАТ ЧАСТЯМИ. Если вместо файла есть папка <имя>.chasti
+(например kod/electro-site.bundle.chasti или es12/files.tar.gz.enc.chasti) —
+сначала склейте части в один файл, по порядку имён:
+    Linux, Mac, Git Bash:   cat electro-site.bundle.chasti/* > electro-site.bundle
+    Windows (cmd):          copy /b electro-site.bundle.chasti\* electro-site.bundle
+Дальше работайте с получившимся файлом как написано ниже.
+
 Хранятся: копии за последние 7 дней, по одной на неделю за 4 недели,
 по одной на месяц за полгода.
 
