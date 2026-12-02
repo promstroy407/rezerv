@@ -60,6 +60,7 @@ if [ -z "$(conf_value DISK_TOKEN)" ] || ! yes_no "Ключ Диска уже з�
     echo "Как получить — README репозитория rezerv, раздел «Ключ Яндекс Диска»."
     read -rsp "Ключ Диска (ввод не виден): " token
     echo
+    token="${token//[[:space:]]/}"  # при вставке иногда прилипает пробел
     [[ "$token" =~ ^[A-Za-z0-9_.-]{20,300}$ ]] || { echo "Ключ — латиница, цифры, «_», «-», «.», без пробелов" >&2; exit 1; }
     conf_set DISK_TOKEN "$token"
 fi
@@ -109,6 +110,7 @@ if [ -d /opt/es12 ] && yes_no "Этот сервер сохраняет код �
         echo "доступ Contents: Read-only ко всем репозиториям). Enter — без ключа, только открытые."
         read -rsp "Ключ GitHub (ввод не виден): " token
         echo
+        token="${token//[[:space:]]/}"  # при вставке иногда прилипает пробел
         if [ -n "$token" ]; then
             [[ "$token" =~ ^[A-Za-z0-9_]{20,255}$ ]] || { echo "Ключ — латиница, цифры и «_»" >&2; exit 1; }
             curl -fsS -o /dev/null --config <(printf 'header = "Authorization: Bearer %s"\n' "$token") \
