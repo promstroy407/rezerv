@@ -22,7 +22,7 @@ main() {
         exec "$REZERV_HOME/run.sh" --obnovleno
     fi
 
-    if [ -z "$(conf_value DISK_LOGIN)" ] || [ -z "$(conf_value PAROL)" ]; then
+    if [ -z "$(conf_value DISK_TOKEN)" ] || [ -z "$(conf_value PAROL)" ]; then
         err "Резерв не настроен: запустите $REZERV_HOME/install.sh"
         exit 1
     fi
