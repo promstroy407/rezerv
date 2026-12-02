@@ -7,16 +7,17 @@ Set-StrictMode -Version 3.0
 
 $script:DavRoot = 'https://webdav.yandex.ru'
 $script:RemoteFolder = '/Резерв'
-$script:AppDir = Join-Path $env:LOCALAPPDATA 'rezerv'
 
 function Get-RezervPaths {
     [CmdletBinding()]
     param()
+    # Пути считаются при вызове, а не при загрузке модуля: тесты идут и не на Windows.
+    $appDir = Join-Path $env:LOCALAPPDATA 'rezerv'
     [pscustomobject]@{
-        AppDir     = $script:AppDir
-        ConfigFile = Join-Path $script:AppDir 'nastroyki.json'
-        CredFile   = Join-Path $script:AppDir 'disk.parol'
-        LogFile    = Join-Path $script:AppDir 'zhurnal.txt'
+        AppDir     = $appDir
+        ConfigFile = Join-Path $appDir 'nastroyki.json'
+        CredFile   = Join-Path $appDir 'disk.parol'
+        LogFile    = Join-Path $appDir 'zhurnal.txt'
         Target     = Join-Path $env:USERPROFILE 'Резерв'
     }
 }
