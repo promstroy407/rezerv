@@ -220,7 +220,8 @@ function Get-RezervCredential {
     $config = Get-Content -Path $paths.ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
     # Пароль зашифрован средствами Windows (DPAPI): прочитать его может только
     # эта учётная запись на этом компьютере.
-    $secure = Get-Content -Path $paths.CredFile -Raw | ConvertTo-SecureString
+    # Trim: Set-Content дописывает перевод строки, а ConvertTo-SecureString его не принимает.
+    $secure = ConvertTo-SecureString -String (Get-Content -Path $paths.CredFile -Raw).Trim()
     return New-Object pscredential($config.Login, $secure)
 }
 

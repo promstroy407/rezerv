@@ -15,6 +15,6 @@ try {
     Send-RezervMark -Credential $credential
     exit 0
 } catch {
-    Write-RezervLog "ОШИБКА: $($_.Exception.Message)"
+    Write-RezervLog "ОШИБКА: $($_.Exception.Message) | $($_.ScriptStackTrace -replace '\r?\n', ' <- ')"
     exit 1
 }
