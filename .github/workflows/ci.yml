@@ -14,3 +14,6 @@ jobs:
         run: shellcheck -x *.sh tests/*.sh
       - name: Тесты
         run: tests/run-tests.sh
+      - name: Тесты программы для компьютера (PowerShell, Pester)
+        shell: pwsh
+        run: Invoke-Pester -Path windows/tests -CI
