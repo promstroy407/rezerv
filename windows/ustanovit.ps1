@@ -22,22 +22,36 @@ foreach ($name in 'Rezerv.psm1', 'skachat-rezerv.ps1') {
 }
 
 Write-Output '==> Доступ к Яндекс Диску'
-Write-Output 'Нужен пароль приложения: id.yandex.ru -> Безопасность -> Пароли приложений -> Файлы (WebDAV).'
-$answer = Read-Host "Логин Яндекса [$Login]"
-if ($answer -ne '') {
-    if ($answer -notmatch '^[A-Za-z0-9._@-]{1,100}$') { throw 'Логин — латиница, цифры, точка, дефис' }
-    $Login = $answer
+$keep = $false
+if ((Test-Path $paths.ConfigFile) -and (Test-Path $paths.CredFile)) {
+    $keep = (Read-Host 'Пароль уже сохранён. Ввести новый? [д/Н]') -notmatch '^(д|Д|да|Да|y|Y)$'
 }
-$secure = Read-Host 'Пароль приложения (ввод не виден)' -AsSecureString
-$credential = New-Object pscredential($Login, $secure)
-try {
-    Get-DavListing -Path '/' -Credential $credential | Out-Null
-} catch {
-    throw "Яндекс Диск не принял логин или пароль приложения: $($_.Exception.Message)"
+if ($keep) {
+    Write-Output 'Оставляю сохранённый пароль.'
+} else {
+    Write-Output 'Нужен пароль приложения: id.yandex.ru -> Безопасность -> Пароли приложений -> Файлы (WebDAV).'
+    $answer = Read-Host "Логин Яндекса [$Login]"
+    if ($answer -ne '') {
+        if ($answer -notmatch '^[A-Za-z0-9._@-]{1,100}$') { throw 'Логин — латиница, цифры, точка, дефис' }
+        $Login = $answer
+    }
+    $secure = Read-Host 'Пароль приложения (ввод не виден)' -AsSecureString
+    $credential = New-Object pscredential($Login, $secure)
+    try {
+        Get-DavListing -Path '/' -Credential $credential | Out-Null
+    } catch {
+        throw "Яндекс Диск не принял логин или пароль приложения: $($_.Exception.Message)"
+    }
+    @{ Login = $Login } | ConvertTo-Json | Set-Content -Path $paths.ConfigFile -Encoding UTF8
+    $secure | ConvertFrom-SecureString | Set-Content -Path $paths.CredFile
+    Write-Output 'Доступ проверен, пароль сохранён (зашифрован Windows).'
 }
-@{ Login = $Login } | ConvertTo-Json | Set-Content -Path $paths.ConfigFile -Encoding UTF8
-$secure | ConvertFrom-SecureString | Set-Content -Path $paths.CredFile
-Write-Output 'Доступ проверен, пароль сохранён (зашифрован Windows).'
+
+# Раньше копии лежали в C:\Users\<вы>\Резерв — переносим на рабочий стол.
+if ((Test-Path -LiteralPath $paths.OldTarget) -and -not (Test-Path -LiteralPath $paths.Target)) {
+    Move-Item -LiteralPath $paths.OldTarget -Destination $paths.Target
+    Write-Output "Папка с копиями перенесена: $($paths.Target)"
+}
 
 Write-Output '==> Задача в планировщике'
 $script = Join-Path $paths.AppDir 'skachat-rezerv.ps1'

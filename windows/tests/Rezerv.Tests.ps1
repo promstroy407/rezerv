@@ -91,3 +91,13 @@ Describe 'Get-RezervCredential' {
         Should -Invoke ConvertTo-SecureString -ModuleName Rezerv -Times 1 -Exactly -ParameterFilter { $String -eq 'ZASHIFROVANO' }
     }
 }
+
+Describe 'Get-RezervPaths' {
+    It 'кладёт копии в папку «Резерв» на рабочем столе' {
+        $env:LOCALAPPDATA = $TestDrive
+        $env:USERPROFILE = $TestDrive
+        $desktop = [Environment]::GetFolderPath('Desktop')
+        if ([string]::IsNullOrEmpty($desktop)) { $desktop = $TestDrive }
+        (Get-RezervPaths).Target | Should -Be (Join-Path $desktop 'Резерв')
+    }
+}

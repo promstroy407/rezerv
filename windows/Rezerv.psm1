@@ -13,12 +13,16 @@ function Get-RezervPaths {
     param()
     # Пути считаются при вызове, а не при загрузке модуля: тесты идут и не на Windows.
     $appDir = Join-Path $env:LOCALAPPDATA 'rezerv'
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    if ([string]::IsNullOrEmpty($desktop)) { $desktop = $env:USERPROFILE }
     [pscustomobject]@{
         AppDir     = $appDir
         ConfigFile = Join-Path $appDir 'nastroyki.json'
         CredFile   = Join-Path $appDir 'disk.parol'
         LogFile    = Join-Path $appDir 'zhurnal.txt'
-        Target     = Join-Path $env:USERPROFILE 'Резерв'
+        # Папка на рабочем столе — решение владельца 02.12.2026.
+        Target     = Join-Path $desktop 'Резерв'
+        OldTarget  = Join-Path $env:USERPROFILE 'Резерв'
     }
 }
 
