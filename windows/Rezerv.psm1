@@ -20,6 +20,8 @@ function Get-RezervPaths {
         AppDir     = $appDir
         ConfigFile = Join-Path $appDir 'nastroyki.json'
         CredFile   = Join-Path $appDir 'disk.parol'
+        # Пароль копий (тот же, что на серверах), зашифрован Windows (DPAPI).
+        CopyPassFile = Join-Path $appDir 'kopii.parol'
         LogFile    = Join-Path $appDir 'zhurnal.txt'
         # Папка на рабочем столе — решение владельца 02.12.2026.
         Target     = Join-Path $desktop 'Резерв'
@@ -230,6 +232,129 @@ function Get-RezervCredential {
     return New-Object pscredential($config.Login, $secure)
 }
 
+# ---------- Расшифровка копий на компьютере (решение владельца 06.12.2026) ----------
+# На Диске копии остаются зашифрованными. На компьютере рядом с каждым .enc
+# кладётся открытый файл (имя без .enc), чтобы любой агент развернул проекты
+# из папки «Резерв» без пароля.
+# Формат — как у openssl enc -aes-256-cbc -pbkdf2 -iter 200000 на серверах:
+# «Salted__», 8 байт соли, затем AES-256-CBC; ключ и IV — PBKDF2-SHA256 из пароля.
+$script:Iterations = 200000
+$script:PasswordCheckName = 'proverka-parolya.enc'
+$script:PasswordCheckText = 'rezerv: parol verniy'
+
+function Unprotect-RezervFile {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Destination,
+        [Parameter(Mandatory)][securestring]$Password
+    )
+    $temp = $Destination + '.rasshifrovka'
+    $source = [System.IO.File]::OpenRead($Path)
+    try {
+        $head = New-Object byte[] 16
+        $read = $source.Read($head, 0, 16)
+        if ($read -ne 16 -or [Text.Encoding]::ASCII.GetString($head, 0, 8) -ne 'Salted__') {
+            throw "Файл $Path не похож на копию «Резерва»: нет заголовка шифрования"
+        }
+        $salt = New-Object byte[] 8
+        [Array]::Copy($head, 8, $salt, 0, 8)
+        $plain = (New-Object pscredential('kopii', $Password)).GetNetworkCredential().Password
+        $derive = New-Object System.Security.Cryptography.Rfc2898DeriveBytes(
+            [Text.Encoding]::UTF8.GetBytes($plain), $salt, $script:Iterations,
+            [System.Security.Cryptography.HashAlgorithmName]::SHA256)
+        $material = $derive.GetBytes(48)
+        $key = New-Object byte[] 32
+        $iv = New-Object byte[] 16
+        [Array]::Copy($material, 0, $key, 0, 32)
+        [Array]::Copy($material, 32, $iv, 0, 16)
+        $aes = [System.Security.Cryptography.Aes]::Create()
+        $aes.Mode = [System.Security.Cryptography.CipherMode]::CBC
+        $aes.Padding = [System.Security.Cryptography.PaddingMode]::PKCS7
+        $crypto = New-Object System.Security.Cryptography.CryptoStream($source, $aes.CreateDecryptor($key, $iv),
+            [System.Security.Cryptography.CryptoStreamMode]::Read)
+        $target = [System.IO.File]::Create($temp)
+        try {
+            $crypto.CopyTo($target)
+        } catch [System.Security.Cryptography.CryptographicException] {
+            throw "Не расшифровать $Path`: пароль копий не подошёл или файл повреждён"
+        } finally {
+            $target.Close()
+        }
+    } catch {
+        Remove-Item -LiteralPath $temp -ErrorAction SilentlyContinue
+        throw
+    } finally {
+        $source.Close()
+    }
+    Move-Item -LiteralPath $temp -Destination $Destination -Force
+    (Get-Item -LiteralPath $Destination).LastWriteTimeUtc = (Get-Item -LiteralPath $Path).LastWriteTimeUtc
+}
+
+# Подходит ли пароль: проверочный файл с Диска должен расшифроваться в известный текст.
+function Test-RezervPassword {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$CheckFile,
+        [Parameter(Mandatory)][securestring]$Password
+    )
+    $out = $CheckFile + '.proverka'
+    try {
+        Unprotect-RezervFile -Path $CheckFile -Destination $out -Password $Password
+        $text = [System.IO.File]::ReadAllText($out, [Text.Encoding]::UTF8)
+        return $text -eq $script:PasswordCheckText
+    } catch {
+        return $false
+    } finally {
+        Remove-Item -LiteralPath $out -ErrorAction SilentlyContinue
+    }
+}
+
+# Расшифровывает все новые и изменившиеся .enc в папке «Резерв» (со вложенными).
+function Expand-RezervCopies {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$LocalPath,
+        [Parameter(Mandatory)][securestring]$Password
+    )
+    $stats = [pscustomobject]@{ Opened = 0; Failed = 0 }
+    if (-not (Test-Path -LiteralPath $LocalPath)) { return $stats }
+    foreach ($file in Get-ChildItem -LiteralPath $LocalPath -Recurse -File -Filter '*.enc') {
+        if ($file.Name -eq $script:PasswordCheckName) { continue }
+        $open = $file.FullName.Substring(0, $file.FullName.Length - 4)
+        if ((Test-Path -LiteralPath $open -PathType Leaf) -and
+            (Get-Item -LiteralPath $open).LastWriteTimeUtc -eq $file.LastWriteTimeUtc) { continue }
+        try {
+            Unprotect-RezervFile -Path $file.FullName -Destination $open -Password $Password
+            $stats.Opened++
+        } catch {
+            Write-RezervLog "Не расшифрован $($file.FullName): $($_.Exception.Message)"
+            $stats.Failed++
+        }
+    }
+    return $stats
+}
+
+# Пароль копий, сохранённый ustanovit.ps1; $null — если не сохранён.
+function Get-RezervCopyPassword {
+    [CmdletBinding()]
+    [OutputType([securestring])]
+    param()
+    $paths = Get-RezervPaths
+    if (-not (Test-Path -LiteralPath $paths.CopyPassFile)) { return $null }
+    return ConvertTo-SecureString -String (Get-Content -Path $paths.CopyPassFile -Raw).Trim()
+}
+
+# Тот ли это аккаунт Яндекса: серверы кладут в папку копий kod и папки проектов.
+function Test-RezervAccount {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Items)
+    $names = @($Items | Where-Object { $_.IsFolder } | ForEach-Object { $_.Name })
+    return ($names -contains 'kod') -and ($Items | Where-Object { $_.Name -eq $script:PasswordCheckName })
+}
+
 function Get-RezervRemoteFolder {
     [CmdletBinding()]
     [OutputType([string])]
@@ -238,4 +363,5 @@ function Get-RezervRemoteFolder {
 }
 
 Export-ModuleMember -Function Get-RezervRemoteFolder, Get-RezervPaths, Write-RezervLog, ConvertTo-DavUrl, ConvertFrom-DavXml,
-    Test-NeedsDownload, Get-DavListing, Sync-RezervFolder, Send-RezervMark, Get-RezervCredential
+    Test-NeedsDownload, Get-DavListing, Sync-RezervFolder, Send-RezervMark, Get-RezervCredential,
+    Save-DavFile, Unprotect-RezervFile, Test-RezervPassword, Expand-RezervCopies, Get-RezervCopyPassword, Test-RezervAccount

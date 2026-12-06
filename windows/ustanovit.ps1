@@ -3,6 +3,8 @@
 # Спрашивает логин Яндекса и пароль приложения «Файлы», проверяет их, хранит
 # пароль зашифрованным средствами Windows и создаёт задачу в планировщике:
 # при входе в систему (через 5 минут) и каждый день в 13:00.
+# Ещё спрашивает пароль копий: с ним программа кладёт рядом с зашифрованными
+# копиями открытые (решение владельца 06.12.2026).
 # Повторный запуск безопасен: можно сменить пароль.
 [CmdletBinding()]
 param(
@@ -46,6 +48,44 @@ if ($keep) {
     $secure | ConvertFrom-SecureString | Set-Content -Path $paths.CredFile
     Write-Output 'Доступ проверен, пароль сохранён (зашифрован Windows).'
 }
+
+Write-Output '==> Проверка аккаунта Яндекса'
+$credential = Get-RezervCredential
+$items = @(Get-DavListing -Path (Get-RezervRemoteFolder) -Credential $credential)
+if (-not (Test-RezervAccount -Items $items)) {
+    Write-Output 'ВНИМАНИЕ: на этом Диске нет копий серверов (папки kod и файла proverka-parolya.enc).'
+    Write-Output 'Скорее всего, введён другой аккаунт Яндекса. Запустите установку ещё раз,'
+    Write-Output 'ответьте «д» на вопрос о пароле и войдите тем Яндексом, куда серверы кладут копии.'
+    throw 'Не тот аккаунт Яндекса'
+}
+Write-Output 'Аккаунт верный: копии серверов на месте.'
+
+Write-Output '==> Пароль копий (чтобы на компьютере копии лежали открытыми)'
+$check = Join-Path $paths.AppDir 'proverka-parolya.enc'
+$checkItem = $items | Where-Object { $_.Name -eq 'proverka-parolya.enc' }
+Save-DavFile -Remote $checkItem -LocalPath $check -Credential $credential
+$keepCopy = $false
+if (Test-Path $paths.CopyPassFile) {
+    $saved = Get-RezervCopyPassword
+    if (Test-RezervPassword -CheckFile $check -Password $saved) {
+        $keepCopy = (Read-Host 'Пароль копий уже сохранён и подходит. Ввести новый? [д/Н]') -notmatch '^(д|Д|да|Да|y|Y)$'
+    }
+}
+if ($keepCopy) {
+    Write-Output 'Оставляю сохранённый пароль копий.'
+} else {
+    Write-Output 'Тот же пароль, что вводили на серверах при установке «Резерва».'
+    $copyPassword = $null
+    for ($try = 1; $try -le 3; $try++) {
+        $entered = Read-Host 'Пароль копий (ввод не виден)' -AsSecureString
+        if (Test-RezervPassword -CheckFile $check -Password $entered) { $copyPassword = $entered; break }
+        Write-Output 'Пароль не подошёл к копиям на Диске. Попробуйте ещё раз.'
+    }
+    if ($null -eq $copyPassword) { throw 'Пароль копий не подошёл три раза' }
+    $copyPassword | ConvertFrom-SecureString | Set-Content -Path $paths.CopyPassFile
+    Write-Output 'Пароль копий проверен и сохранён (зашифрован Windows).'
+}
+Remove-Item -LiteralPath $check -ErrorAction SilentlyContinue
 
 # Раньше копии лежали в C:\Users\<вы>\Резерв — переносим на рабочий стол.
 if ((Test-Path -LiteralPath $paths.OldTarget) -and -not (Test-Path -LiteralPath $paths.Target)) {
